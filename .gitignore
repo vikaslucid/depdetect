@@ -1,0 +1,19 @@
+# Results and data never go in the repository
+outputs/
+outputs_*/
+data/
+*.csv
+*.parquet
+*.json
+!configs/*.json
+
+# Agreements, licences-in-progress and anything personal
+*.odt
+*.pdf
+*.docx
+.env
+
+# Python
+__pycache__/
+.pytest_cache/
+*.pyc

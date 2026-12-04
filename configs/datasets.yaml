@@ -1,0 +1,72 @@
+# Dataset registry. A dataset is used only when `enabled: true`.
+#
+# RULES
+# 1. Run scripts/inspect_dataset.py first and copy the REAL column names and
+#    label values here. Entries marked UNVERIFIED have not been checked.
+# 2. Fill in `original_source` and `license_note` yourself after reading the
+#    ORIGINAL source's terms. A licence tag on a re-upload is not enough.
+# 3. Every label value must be listed as positive or negative; the loader
+#    stops on anything unexpected.
+# 4. These are social-media posts or self-reports. A label is a proxy, not a
+#    diagnosis. Do not collect new data about real people without ethics approval.
+
+datasets:
+  - name: reddit_cleaned_mrjunos
+    enabled: false            # set true after running inspect_dataset.py
+    source: hf
+    hf_id: mrjunos/depression-reddit-cleaned
+    text_column: text         # from the dataset card (verify)
+    label_column: label       # from the dataset card (verify)
+    positive_values: [1]      # UNVERIFIED: confirm which value means "depression"
+    negative_values: [0]
+    original_source: "Kaggle: infamouscoder/depression-reddit-cleaned (scraped Reddit posts)"
+    license_note: "unknown"   # TODO: check the Kaggle original and Reddit terms
+    notes: "Re-upload of a Kaggle dataset. Check how labels were created (likely subreddit-based)."
+
+  - name: reddit_cleaned_hugginglearners
+    enabled: true
+    source: hf
+    hf_id: hugginglearners/reddit-depression-cleaned
+    text_column: clean_text
+    label_column: is_depression
+    positive_values: [1]
+    negative_values: [0]
+    original_source: "Kaggle: infamouscoder/depression-reddit-cleaned"
+    license_note: "unknown"   # the card says cc0-1.0 but this is a re-upload of scraped data
+    notes: "May be the same data as the entry above. Run the audit to measure overlap."
+
+  - name: redsm5
+    enabled: false
+    source: hf
+    hf_id: irlab-udc/redsm5
+    text_column: UNVERIFIED
+    label_column: UNVERIFIED  # needs a rule, e.g. any DSM-5 symptom present = positive. Decide and justify.
+    positive_values: [1]
+    negative_values: [0]
+    original_source: "Bao, Perez, Parapar, CIKM 2025 (arXiv:2508.03399)"
+    license_note: "research licence: read it and sign any terms before use"
+    notes: "Expert-annotated DSM-5 symptom labels. Best-documented candidate."
+
+  - name: student_phq9_local
+    enabled: false
+    source: csv
+    path: data/student_phq9.csv   # download manually from the Mendeley page and record the licence
+    text_column: UNVERIFIED
+    label_column: UNVERIFIED
+    positive_values: [1]
+    negative_values: [0]
+    original_source: "Mendeley Data: PHQ-9 Student Depression Dataset"
+    license_note: "unknown"
+    notes: "Questionnaire data, not free text. Likely needs a different pipeline (tabular)."
+
+  - name: depseverity_siyangliu
+    enabled: true
+    source: hf
+    hf_id: siyangliu/Depression_Severity_Dataset
+    text_column: text
+    label_column: label
+    positive_values: [mild, moderate, severe]   # "minimum" is treated as no depression
+    negative_values: [minimum]
+    original_source: "DepSeverity: Naseem, Dunn, Kim, Khushi, WWW 2022, doi 10.1145/3485447.3512128 (cited by this repository's loading script; class counts match). Reuses posts from Dreaddit (Turcan and McKeown, 2019), i.e. stress-related subreddits."
+    license_note: "unknown (card lists unknown); original Reddit rights unverified"
+    notes: "Human-annotated severity labels, a different construction from the Kaggle set. Try --target-exclude-values mild for a stricter positive class."

@@ -1,0 +1,14 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "depdetect: a leakage-aware audit and baseline pipeline for text-based depression datasets"
+type: software
+authors:
+  - family-names: Goyal
+    given-names: Vikas
+    affiliation: "Department of BCA, Mukand JMIT, Radaur"
+  - family-names: Bajaj
+    given-names: Anjali
+    affiliation: "Lucid Point, Kurukshetra"
+repository-code: "https://github.com/vikaslucid/depdetect"
+license: MIT
+date-released: "2026-12-04"
