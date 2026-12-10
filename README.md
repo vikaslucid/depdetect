@@ -38,7 +38,9 @@ config.py -> loading.py ------------------------------+
  outputs/audit.*                   |
                                    v
               baselines.py  <-  embeddings.py  (frozen MiniLM + logistic regression)
-              (majority, keyword, TF-IDF+LR, MiniLM+LR)
+              (majority, keyword,   <-  finetune.py  (all weights of a small transformer trained;
+               TF-IDF+LR, MiniLM+LR,     checkpoints saved as weights only)
+               fine-tuned)
                                    |
         +-----------+--------------+--------------+----------------+
         v           v              v              v                v
@@ -55,7 +57,7 @@ config.py -> loading.py ------------------------------+
               scripts/*.py run each stage and write numbers only: outputs*/ (git-ignored)
 ```
 
-**Three layers.** (1) *Data layer:* `config.py`, `loading.py`, `redsm5.py`, `schema.py`, `cleaning.py`, `splits.py` turn any source into one clean, leak-safe table. (2) *Method layer:* `baselines.py`, `embeddings.py`, `evaluation.py`, `shortcuts.py`, `controls.py`, `probe.py`, `transfer.py`, `review.py`, `symptoms.py` hold the experiments as plain functions that take and return tables. (3) *Command layer:* `scripts/` are thin command-line wrappers that call the functions and write reports, so every experiment can be re-run with one command and unit-tested without a command line.
+**Three layers.** (1) *Data layer:* `config.py`, `loading.py`, `redsm5.py`, `schema.py`, `cleaning.py`, `splits.py` turn any source into one clean, leak-safe table. (2) *Method layer:* `baselines.py`, `embeddings.py`, `finetune.py`, `evaluation.py`, `shortcuts.py`, `controls.py`, `probe.py`, `transfer.py`, `review.py`, `symptoms.py` hold the experiments as plain functions that take and return tables. (3) *Command layer:* `scripts/` are thin command-line wrappers that call the functions and write reports, so every experiment can be re-run with one command and unit-tested without a command line.
 
 **Design principles**
 1. *One standard table.* Whatever the source, every dataset becomes the same five columns, so the rest of the code is dataset-independent.
@@ -80,8 +82,9 @@ config.py -> loading.py ------------------------------+
 | `cleaning.py` | Normalises text for matching and removes problem rows. | `normalise_text()`, `deduplicate()` (drops empty rows, texts with conflicting labels, then exact duplicates) |
 | `audit.py` | Computes the dataset audit: size, class balance, duplicates, conflicting labels, length, overlap between the dataset's own splits, user count, provenance flags, and cross-dataset text overlap. | `audit_dataset()`, `cross_dataset_overlap()`, `write_reports()` |
 | `splits.py` | Leakage-safe train/test split. Keeps all rows of one user together, or identical texts together when there is no user id. | `group_split()`, `assert_no_group_overlap()` |
-| `baselines.py` | The baseline models by name: `majority`, `keyword`, `tfidf_lr`, and the opt-in `minilm_lr`. | `get_model()`, `KeywordBaseline`, `make_tfidf_lr()`, `positive_scores()` |
+| `baselines.py` | The models by name: `majority`, `keyword`, `tfidf_lr`, and the opt-in `minilm_lr` and `finetuned`. | `get_model()`, `KeywordBaseline`, `make_tfidf_lr()`, `positive_scores()` |
 | `embeddings.py` | The frozen embedding model: a pre-trained sentence encoder (all-MiniLM-L6-v2) turns each text into a vector and a logistic regression is trained on top. The encoder is never trained. The heavy library is imported only when first used, texts are cached in memory so repeated runs are fast, and an encoder can be injected so tests run without downloading a model. | `EmbeddingTransformer`, `make_minilm_lr()` |
+| `finetune.py` | The fine-tuned model: unlike the frozen MiniLM model, every weight of a small pre-trained transformer (default `distilroberta-base`) is updated on the labelled posts. It has the same small interface as the other models (`fit`, `predict`, `predict_proba`), a plain PyTorch training loop (not the Trainer, so a library upgrade cannot silently change training), checkpoints that hold weights only (`save`, `load`, float16 by default to halve the file) and an injectable tokenizer and network so tests run without a download. `run_finetune_experiment()` trains one model per seed on a leakage-safe 80% split, optionally on a length-matched subset, and scores it on the held-out 20% and on a public target corpus. | `FineTunedClassifier`, `run_finetune_experiment()` |
 | `evaluation.py` | Metrics, bootstrap confidence interval for F1, within-dataset and cross-dataset experiments. Removes from the test set any text that also occurs in the training set. | `compute_metrics()`, `run_within()`, `run_cross()` |
 | `shortcuts.py` | Shortcut checks: length by class and a length-only AUC, the words most predictive of each class (rare words excluded), near-duplicates within a dataset, and test rows that have a near-copy in the training set (TF-IDF cosine similarity). | `run_shortcut_checks()`, `near_duplicate_leakage()`, `length_only_auc()`, `top_predictive_words()` |
 | `controls.py` | Controlled experiments: removes one shortcut at a time (length mismatch, web/markup tokens, the words most predictive of the label) plus a size-matched random control and re-runs the same model. The drop in F1 is the evidence a score was a shortcut. | `run_controls()`, `length_matched()`, `mask_tokens()` |
@@ -103,7 +106,8 @@ config.py -> loading.py ------------------------------+
 | `pick_review_sample.py` | Qualitative check, step 1. Trains the model on the source, finds negative-labelled target posts predicted positive, draws `--n` at random (`--seed`), and writes a post-text file for the author to read plus a blank tally sheet. The text file stays on the author's laptop and is git-ignored. Prints counts only. |
 | `summarise_review.py` | Qualitative check, step 2. Counts the category letters in a filled tally sheet. Counts only. |
 | `compare_raters.py` | Qualitative check, step 3. Prints exact agreement, Cohen's kappa and the item numbers where two raters differ. Numbers only. |
-| `run_symptom_transfer.py` | Per-symptom transfer. Trains on the source corpus, scores every ReDSM5 post (same cleaning and overlap removal as `run_transfer.py`) and writes `symptoms.md` and `symptoms.csv`. Options: `--model tfidf_lr` or `minilm_lr`, `--exclude-ambiguous`, `--min-n`. Counts and scores only. |
+| `run_symptom_transfer.py` | Per-symptom transfer. Trains on the source corpus (or, with `--model finetuned --checkpoint-dir`, loads the saved fine-tuned models and only scores), scores every ReDSM5 post (same cleaning and overlap removal as `run_transfer.py`) and writes `symptoms.md` and `symptoms.csv`. Options: `--model tfidf_lr`, `minilm_lr` or `finetuned`, `--exclude-ambiguous`, `--min-n`. Counts and scores only. |
+| `run_finetune.py` | Fine-tunes the transformer on the public source corpus (run in Colab or on a GPU), one model per seed, and writes `finetune.md`, `finetune.csv`, `finetune_runs.csv` (scores only) plus one weights-only checkpoint per seed. Options: `--target` (a public corpus; ReDSM5 is refused on purpose), `--model-id`, `--epochs`, `--length-matched`, `--smoke` (one tiny epoch to check the setup). |
 | `__init__.py` | Empty; lets the scripts be imported by tests if needed. |
 | `run_controls.py` | Step 4. Runs the controlled experiments and writes `controls.md` and `controls.csv`. |
 | `run_shortcuts.py` | Step 3. Runs the shortcut checks and writes `shortcuts.md` and `shortcuts.json` (numbers and common words only). |
@@ -120,7 +124,7 @@ config.py -> loading.py ------------------------------+
 | `LICENSE` | MIT licence for the code (not for any dataset). |
 | `CITATION.cff` | Machine-readable citation for the repository. |
 
-### Tests `tests/` (65 tests)
+### Tests `tests/` (72 tests)
 
 | File | What it checks |
 |---|---|
@@ -133,6 +137,7 @@ config.py -> loading.py ------------------------------+
 | `test_redsm5.py` | The ReDSM5 label rule on small artificial annotation files: every case (positive, negative, SPECIAL_CASE only, no rows) gets the right label; missing columns, unknown or duplicate post ids and bad status values raise clear errors; the primary rule maps `ambiguous` to negative and the sensitivity rule drops those posts. |
 | `test_embeddings.py` | The embedding model with a toy injected encoder (no model download): each text is encoded only once thanks to the cache, the pipeline learns a separable toy task from vectors, and the transfer experiment runs end to end with the embedding model. |
 | `test_review.py` | The qualitative-check helpers: the sample contains only negative-labelled posts predicted positive, is capped at the requested size and is reproducible, and an empty result is handled; tally counts ignore blanks and letter case and reject unknown letters; agreement and kappa are correct for perfect and partial agreement, and blank items are ignored. |
+| `test_finetune.py` | The fine-tuned wrapper with a tiny stand-in network and word-hashing tokenizer (no model download; skipped if torch is not installed): learns a separable toy task, returns valid probabilities, gives identical results for the same seed and start weights, survives a float16 checkpoint round trip, rejects bad inputs, is registered as `finetuned`, and the whole experiment runs end to end on invented data and saves one checkpoint per seed. |
 | `test_symptoms.py` | The per-symptom table, on invented data: symptom flags ignore SPECIAL_CASE and reject bad status values; a perfectly detected symptom scores AUC 1.0 and a missed one 0.5; a rare symptom gets no AUC; mismatched lengths are rejected. |
 | `test_models_and_evaluation.py` | Keyword baseline, metrics (including the single-class case), that the TF-IDF model beats the majority floor on artificial data, that vocabulary shift lowers cross-dataset performance, that overlapping texts are removed from cross-dataset tests. |
 
@@ -142,7 +147,7 @@ config.py -> loading.py ------------------------------+
 
 ```bash
 pip install -r requirements.txt
-pytest -q                                        # 65 tests should pass
+pytest -q                                        # 72 tests should pass (7 need torch)
 python scripts/run_audit.py --synthetic --out outputs_demo      # code check, no network
 python scripts/run_baselines.py --synthetic --out outputs_demo
 
@@ -159,6 +164,11 @@ python scripts/run_probe.py --n-tweets 5000   # platform probe on ordinary tweet
 python scripts/run_transfer.py --n-seeds 5    # cross-dataset transfer (needs two enabled datasets)
 python scripts/run_symptom_transfer.py --source reddit_cleaned_hugginglearners --model minilm_lr --out outputs_symptoms_minilm   # per-symptom view on ReDSM5 (local only)
 
+# fine-tuned transformer: train in Colab on PUBLIC data, then score ReDSM5 on the laptop only
+python scripts/run_finetune.py --source reddit_cleaned_hugginglearners --target depseverity_siyangliu --smoke --out outputs_finetune_smoke   # setup check
+python scripts/run_finetune.py --source reddit_cleaned_hugginglearners --target depseverity_siyangliu --out outputs_finetune
+python scripts/run_symptom_transfer.py --source reddit_cleaned_hugginglearners --model finetuned --checkpoint-dir outputs_finetune/checkpoints --out outputs_symptoms_finetuned
+
 # ReDSM5 (gated: files stay on your own machine, in data/redsm5/)
 python scripts/run_transfer.py --source reddit_cleaned_hugginglearners --target redsm5 --n-seeds 5
 python scripts/run_transfer.py --source reddit_cleaned_hugginglearners --target redsm5 --model minilm_lr
@@ -171,7 +181,7 @@ python scripts/pick_review_sample.py --source reddit_cleaned_hugginglearners --t
 
 ## What was and was not verified
 
-- **Verified:** all 60 unit tests pass; both demo scripts run end to end on artificial data; loading, auditing, shortcut checks, controls, the platform probe and the cross-dataset transfer have been run on real Hugging Face datasets on the authors' machine.
+- **Verified:** all unit tests pass (72 at the time of writing; the 7 fine-tuning tests need torch); both demo scripts run end to end on artificial data; loading, auditing, shortcut checks, controls, the platform probe and the cross-dataset transfer have been run on real Hugging Face datasets on the authors' machine.
 - **ReDSM5** (gated, signed agreement) has been run on the author's machine: transfer with TF-IDF and MiniLM, a preprocessing-robustness check, and a qualitative check of the model's mistakes.
 - **Not verified:** the entries in `configs/datasets.yaml` marked `UNVERIFIED` have not been run. Licences of the re-uploaded datasets are recorded as unknown, because the original sources' terms have not been confirmed.
 
@@ -179,7 +189,7 @@ python scripts/pick_review_sample.py --source reddit_cleaned_hugginglearners --t
 
 - Labels are proxies, not diagnoses.
 - Without user ids the split is effectively random after de-duplication; reworded near-duplicates can remain.
-- TF-IDF + logistic regression and a frozen MiniLM + logistic regression are baselines, not state-of-the-art models; fine-tuned transformers and prompted language models are not yet tested.
+- TF-IDF + logistic regression and a frozen MiniLM + logistic regression are baselines, not state-of-the-art models; a fine-tuned transformer is added (`finetune.py`) but its results are not yet reported here, and prompted language models are not yet tested.
 - The qualitative check uses a small sample and author-defined categories; it illustrates the errors and does not measure an error rate.
 - Public datasets are English, mostly Western social media, and say nothing about Indian students.
 

@@ -3,6 +3,10 @@
 Usage (run on the machine that holds the gated ReDSM5 files; nothing is uploaded):
     python scripts/run_symptom_transfer.py --source reddit_cleaned_hugginglearners --model minilm_lr --out outputs_symptoms_minilm
     python scripts/run_symptom_transfer.py --source reddit_cleaned_hugginglearners --model tfidf_lr --out outputs_symptoms_tfidf
+    python scripts/run_symptom_transfer.py --source reddit_cleaned_hugginglearners --model finetuned --checkpoint-dir outputs_finetune/checkpoints --out outputs_symptoms_finetuned
+
+With --checkpoint-dir the fine-tuned models (one folder per seed, made by run_finetune.py in Colab from PUBLIC data)
+are loaded and only score the posts here; nothing is trained on ReDSM5 and no ReDSM5 text leaves this machine.
 
 The model is trained on the whole source corpus and scores every ReDSM5 post (after the same cleaning and
 overlap removal as run_transfer.py). For each symptom the output gives the number of posts with that symptom,
@@ -52,7 +56,9 @@ def main() -> None:
     ap.add_argument("--out", default="outputs_symptoms")
     ap.add_argument("--source", required=True, help="dataset name to train on")
     ap.add_argument("--target", default="redsm5")
-    ap.add_argument("--model", default="tfidf_lr", choices=["tfidf_lr", "minilm_lr"])
+    ap.add_argument("--model", default="tfidf_lr", choices=["tfidf_lr", "minilm_lr", "finetuned"])
+    ap.add_argument("--checkpoint-dir", default=None,
+                    help="folder with seed_<k> checkpoints from run_finetune.py (model finetuned only)")
     ap.add_argument("--n-seeds", type=int, default=5)
     ap.add_argument("--min-n", type=int, default=10, help="smallest symptom group that gets an AUC")
     ap.add_argument("--exclude-ambiguous", action="store_true",
@@ -71,10 +77,23 @@ def main() -> None:
     flags = flags.reindex(target["post_id"]).fillna(False).astype(bool).reset_index(drop=True)
     target = target.reset_index(drop=True)
 
+    if args.checkpoint_dir and args.model != "finetuned":
+        sys.exit("--checkpoint-dir only applies to --model finetuned")
+    if args.model == "finetuned" and not args.checkpoint_dir:
+        sys.exit("--model finetuned needs --checkpoint-dir (train it first with run_finetune.py)")
+    seeds = list(range(args.n_seeds))
+    if args.checkpoint_dir:
+        seeds = [k for k in seeds if os.path.isdir(os.path.join(args.checkpoint_dir, f"seed_{k}"))]
+        if not seeds:
+            sys.exit(f"No seed_<k> folders found in {args.checkpoint_dir}")
+        from depdetect.finetune import FineTunedClassifier  # noqa: E402
     tables = []
-    for seed in range(args.n_seeds):
-        model = get_model(args.model, seed)
-        model.fit(source[TEXT].tolist(), source[LABEL].values)
+    for seed in seeds:
+        if args.checkpoint_dir:
+            model = FineTunedClassifier.load(os.path.join(args.checkpoint_dir, f"seed_{seed}"))
+        else:
+            model = get_model(args.model, seed)
+            model.fit(source[TEXT].tolist(), source[LABEL].values)
         X = target[TEXT].tolist()
         pred = np.asarray(model.predict(X))
         scores = positive_scores(model, X)
@@ -88,7 +107,7 @@ def main() -> None:
     md = "\n".join([
         f"# Per-symptom transfer: {args.source} -> {args.target} [model: {args.model}]", "",
         f"Target posts after cleaning and overlap removal: {len(target)} ({removed} removed as overlap); "
-        f"mean over {args.n_seeds} seeds.", "",
+        f"mean over {len(seeds)} seeds.", "",
         "auc_vs_negatives: posts with the symptom against negative posts (0.5 = no ranking signal). "
         "detected_rate: share of those posts the model calls positive at its default threshold. "
         "A symptom with a small n_present has a wide interval.", "",

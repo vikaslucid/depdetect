@@ -63,10 +63,13 @@ def get_model(name: str, seed: int = 0):
     if name == "minilm_lr":
         from .embeddings import make_minilm_lr  # lazy: needs sentence-transformers
         return make_minilm_lr(seed)
-    raise ValueError(f"Unknown model '{name}'. Choose from: majority, keyword, tfidf_lr, minilm_lr.")
+    if name == "finetuned":
+        from .finetune import make_finetuned  # lazy: needs torch and transformers
+        return make_finetuned(seed)
+    raise ValueError(f"Unknown model '{name}'. Choose from: majority, keyword, tfidf_lr, minilm_lr, finetuned.")
 
 
-# minilm_lr is deliberately not listed here: it needs a model download, so it is opt-in.
+# minilm_lr and finetuned are deliberately not listed here: they need a model download, so they are opt-in.
 MODEL_NAMES = ("majority", "keyword", "tfidf_lr")
 
 
