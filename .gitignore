@@ -17,3 +17,10 @@ data/
 __pycache__/
 .pytest_cache/
 *.pyc
+
+# Qualitative review samples contain gated post text
+review/
+review_*/
+
+# review folders hold dataset text: never commit
+review*/

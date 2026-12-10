@@ -98,6 +98,9 @@ def load_dataset_from_config(cfg: dict) -> pd.DataFrame:
         raw = load_hf(cfg)
     elif source == "csv":
         raw = load_csv(cfg)
+    elif source == "redsm5":
+        from .redsm5 import load_redsm5  # gated local files: posts + annotations -> one label per post
+        raw = load_redsm5(cfg)
     else:
-        raise ValueError(f"Unknown source '{source}' for dataset '{cfg['name']}' (use 'hf' or 'csv').")
+        raise ValueError(f"Unknown source '{source}' for dataset '{cfg['name']}' (use 'hf', 'csv' or 'redsm5').")
     return standardise(raw, cfg)

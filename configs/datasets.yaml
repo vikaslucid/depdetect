@@ -36,16 +36,17 @@ datasets:
     notes: "May be the same data as the entry above. Run the audit to measure overlap."
 
   - name: redsm5
-    enabled: false
-    source: hf
-    hf_id: irlab-udc/redsm5
-    text_column: UNVERIFIED
-    label_column: UNVERIFIED  # needs a rule, e.g. any DSM-5 symptom present = positive. Decide and justify.
-    positive_values: [1]
-    negative_values: [0]
-    original_source: "Bao, Perez, Parapar, CIKM 2025 (arXiv:2508.03399)"
-    license_note: "research licence: read it and sign any terms before use"
-    notes: "Expert-annotated DSM-5 symptom labels. Best-documented candidate."
+    enabled: true
+    source: redsm5            # two local CSV files (gated data: keep them on your machine only)
+    posts_path: data/redsm5/redsm5_posts.csv
+    annotations_path: data/redsm5/redsm5_annotations.csv
+    text_column: text
+    label_column: label_raw   # derived per post by depdetect/redsm5.py
+    positive_values: [positive]               # at least one present DSM-5 symptom (SPECIAL_CASE excluded)
+    negative_values: [negative, ambiguous]    # primary rule: no present DSM-5 symptom (392 posts); drop 'ambiguous' with --target-exclude-values ambiguous
+    original_source: "Bao, Perez, Parapar, CIKM 2025, doi 10.1145/3746252.3761610 (arXiv:2508.03399)"
+    license_note: "gated (HF card tag Apache-2.0, but access needs the signed ReDSM5 agreement): do not share, upload or publish any text; summary statistics only"
+    notes: "1,484 Reddit posts, sentence-level DSM-5 symptom annotations by a licensed psychologist. Always pass --source and --target to run_transfer.py now that three datasets are enabled."
 
   - name: student_phq9_local
     enabled: false

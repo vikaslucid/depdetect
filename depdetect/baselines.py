@@ -60,9 +60,13 @@ def get_model(name: str, seed: int = 0):
         return KeywordBaseline()
     if name == "tfidf_lr":
         return make_tfidf_lr(seed)
-    raise ValueError(f"Unknown model '{name}'. Choose from: majority, keyword, tfidf_lr.")
+    if name == "minilm_lr":
+        from .embeddings import make_minilm_lr  # lazy: needs sentence-transformers
+        return make_minilm_lr(seed)
+    raise ValueError(f"Unknown model '{name}'. Choose from: majority, keyword, tfidf_lr, minilm_lr.")
 
 
+# minilm_lr is deliberately not listed here: it needs a model download, so it is opt-in.
 MODEL_NAMES = ("majority", "keyword", "tfidf_lr")
 
 
