@@ -4,7 +4,7 @@
 
 **What it is not.** It does not diagnose anyone, and the labels it works with are proxies (a subreddit, a questionnaire cut-off, a symptom annotation), not clinical diagnoses. Do not use it on, or to make decisions about, real individuals.
 
-**Companion paper.** *Do depression-detection benchmarks measure depression? A shortcut and cross-dataset audit with leakage-safe baselines* (V. Goyal, 2026; under preparation). This repository holds the code only. It contains no dataset, no post or tweet text, and no results files.
+**Companion paper.** *Do depression-detection benchmarks measure depression? A shortcut, cross-dataset and per-symptom audit with leakage-safe baselines* (V. Goyal, 2026; under preparation). This repository holds the code only. It contains no dataset, no post or tweet text, and no results files.
 
 **Headline findings reported in the paper** (numbers only):
 - On a widely shared Reddit depression set, TF-IDF + logistic regression scores F1 0.96, but length alone separates the classes (AUC 0.89) and matching length plus removing the 100 most predictive words lowers F1 to about 0.89.
