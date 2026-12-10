@@ -4,7 +4,7 @@
 
 **What it is not.** It does not diagnose anyone, and the labels it works with are proxies (a subreddit, a questionnaire cut-off, a symptom annotation), not clinical diagnoses. Do not use it on, or to make decisions about, real individuals.
 
-**Companion paper.** *Do depression-detection benchmarks measure depression? A shortcut and cross-dataset audit with leakage-safe baselines* (V. Goyal and A. Bajaj, 2026; under preparation). This repository holds the code only. It contains no dataset, no post or tweet text, and no results files.
+**Companion paper.** *Do depression-detection benchmarks measure depression? A shortcut and cross-dataset audit with leakage-safe baselines* (V. Goyal, 2026; under preparation). This repository holds the code only. It contains no dataset, no post or tweet text, and no results files.
 
 **Headline findings reported in the paper** (numbers only):
 - On a widely shared Reddit depression set, TF-IDF + logistic regression scores F1 0.96, but length alone separates the classes (AUC 0.89) and matching length plus removing the 100 most predictive words lowers F1 to about 0.89.
@@ -159,4 +159,4 @@ python scripts/run_transfer.py --n-seeds 5    # cross-dataset transfer (needs tw
 
 ## Licence and citation
 
-Code: MIT licence (see `LICENSE`). To cite, use `CITATION.cff` (GitHub shows a "Cite this repository" button) or the companion paper once published. Authors: Vikas Goyal (corresponding author, Department of BCA, Mukand JMIT, Radaur) and Anjali Bajaj (Lucid Point, Kurukshetra).
+Code: MIT licence (see `LICENSE`). To cite, use `CITATION.cff` (GitHub shows a "Cite this repository" button) or the companion paper once published. Author: Vikas Goyal (Department of BCA, Mukand JMIT, Radaur).
