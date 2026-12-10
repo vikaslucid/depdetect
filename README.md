@@ -9,6 +9,7 @@
 **Headline findings reported in the paper** (numbers only):
 - On a widely shared Reddit depression set, TF-IDF + logistic regression scores F1 0.96, but length alone separates the classes (AUC 0.89) and matching length plus removing the 100 most predictive words lowers F1 to about 0.89.
 - Trained on that set and tested on a differently built human-annotated corpus, the model flags about 94% of posts as depression when the true rate is 27%, with balanced accuracy near 0.53. Some ranking signal remains (ROC AUC about 0.70).
+- Tested on ReDSM5 (posts annotated for DSM-5 symptoms by a licensed psychologist), the TF-IDF model transfers at close to chance (balanced accuracy 0.53, ROC AUC 0.58). A frozen MiniLM embedding model ranks the posts better (ROC AUC 0.68, close to its within-corpus ceiling of 0.73) but its decisions stay weak (balanced accuracy 0.56).
 
 **Research idea behind it.** Many published depression-detection results look strong because of data problems and weak evaluation, not because the models are good. This pipeline makes those problems measurable, so a paper can report: (1) how clean each dataset is, (2) how a simple baseline performs under a leakage-safe split, and (3) how much performance drops when the model is tested on a different dataset.
 
@@ -16,27 +17,45 @@
 
 ## Architecture
 
+The package is a pipeline of small, single-purpose modules. Data moves in one direction: raw dataset -> standard table -> cleaned table -> experiments -> numbers on disk. Nothing downstream ever sees a dataset's original format.
+
 ```
-configs/datasets.yaml          what to load, how labels map, provenance notes
+configs/datasets.yaml           what to load, how labels map, provenance notes
         |
         v
-  config.py  ->  loading.py  ->  standard table: text | label | source | user_id | orig_split
-                                         |
-                       +-----------------+------------------+
-                       v                                    v
-                  audit.py                            cleaning.py
-        (counts, warnings, flags)            (drop empty, conflicts, duplicates)
-                       |                                    |
-                       v                                    v
-           outputs/audit.md, audit.json              splits.py (group-safe split)
-                                                            |
-                                                            v
-                                                 baselines.py  +  evaluation.py
-                                          (majority, keyword, TF-IDF+LR; within & cross)
-                                                            |
-                                                            v
-                                          outputs/results_within.csv, results_cross.csv
+config.py -> loading.py ------------------------------+
+   (reads YAML)  |  sources: Hugging Face | local CSV | redsm5.py (two gated CSV files,
+                 |           one label per post derived from symptom annotations)
+                 v
+      STANDARD TABLE: text | label | source | user_id | orig_split        (schema.py)
+                 |
+        +--------+-----------------+
+        v                          v
+    audit.py                  cleaning.py  (drop empty, conflicting labels, exact duplicates)
+ (counts, warnings)                |
+        |                          v
+        v                    splits.py  (group-safe train/test split)
+ outputs/audit.*                   |
+                                   v
+              baselines.py  <-  embeddings.py  (frozen MiniLM + logistic regression)
+              (majority, keyword, TF-IDF+LR, MiniLM+LR)
+                                   |
+        +-----------+--------------+--------------+----------------+
+        v           v              v              v                v
+  evaluation.py shortcuts.py   controls.py     probe.py        transfer.py
+  (metrics,     (length, top   (remove one    (ordinary       (train on A,
+   within/cross) words, near-   shortcut at    tweets: share   test on B, both
+                 duplicates)    a time)        flagged)        directions)
+                                                                   |
+                                                                   v
+                                               review.py  (qualitative check: sample the model's
+                                               mistakes, two raters' tally sheets, agreement)
+                                                                   |
+                                                                   v
+              scripts/*.py run each stage and write numbers only: outputs*/ (git-ignored)
 ```
+
+**Three layers.** (1) *Data layer:* `config.py`, `loading.py`, `redsm5.py`, `schema.py`, `cleaning.py`, `splits.py` turn any source into one clean, leak-safe table. (2) *Method layer:* `baselines.py`, `embeddings.py`, `evaluation.py`, `shortcuts.py`, `controls.py`, `probe.py`, `transfer.py`, `review.py` hold the experiments as plain functions that take and return tables. (3) *Command layer:* `scripts/` are thin command-line wrappers that call the functions and write reports, so every experiment can be re-run with one command and unit-tested without a command line.
 
 **Design principles**
 1. *One standard table.* Whatever the source, every dataset becomes the same five columns, so the rest of the code is dataset-independent.
@@ -56,16 +75,19 @@ configs/datasets.yaml          what to load, how labels map, provenance notes
 | `__init__.py` | Marks the folder as a Python package; holds the version. | `__version__` |
 | `schema.py` | Single source of truth for column names (`text`, `label`, `source`, `user_id`, `orig_split`, `norm_key`). | Constants only. Prevents typos across modules. |
 | `config.py` | Reads `datasets.yaml`, keeps only `enabled: true` entries and checks required keys. | `load_config()` |
-| `loading.py` | Turns a Hugging Face dataset or CSV into the standard table. | `map_labels()` (strict 0/1 mapping), `standardise()`, `load_hf()` (lazy import of `datasets`), `load_csv()` |
+| `loading.py` | Turns a Hugging Face dataset, a CSV or ReDSM5 into the standard table. | `map_labels()` (strict 0/1 mapping), `standardise()`, `load_hf()` (lazy import of `datasets`), `load_csv()`, `load_dataset_from_config()` (source `redsm5` goes to `redsm5.py`) |
+| `redsm5.py` | Reads the two gated ReDSM5 CSV files (posts, sentence-level symptom annotations) from local disk and derives one of three labels per post: `positive` (at least one DSM-5 symptom marked present, status 1; SPECIAL_CASE does not count), `negative` (annotated, but no symptom present) or `ambiguous` (no annotation rows, or only SPECIAL_CASE present). The primary experiment treats `ambiguous` as negative; a sensitivity run drops those posts. It fails loudly on missing columns, duplicate or unknown post ids and unexpected status values. The files never leave the author's machine. | `derive_post_labels()`, `load_redsm5()` |
 | `cleaning.py` | Normalises text for matching and removes problem rows. | `normalise_text()`, `deduplicate()` (drops empty rows, texts with conflicting labels, then exact duplicates) |
 | `audit.py` | Computes the dataset audit: size, class balance, duplicates, conflicting labels, length, overlap between the dataset's own splits, user count, provenance flags, and cross-dataset text overlap. | `audit_dataset()`, `cross_dataset_overlap()`, `write_reports()` |
 | `splits.py` | Leakage-safe train/test split. Keeps all rows of one user together, or identical texts together when there is no user id. | `group_split()`, `assert_no_group_overlap()` |
-| `baselines.py` | The three baseline models. | `get_model()`, `KeywordBaseline`, `make_tfidf_lr()` |
+| `baselines.py` | The baseline models by name: `majority`, `keyword`, `tfidf_lr`, and the opt-in `minilm_lr`. | `get_model()`, `KeywordBaseline`, `make_tfidf_lr()`, `positive_scores()` |
+| `embeddings.py` | The frozen embedding model: a pre-trained sentence encoder (all-MiniLM-L6-v2) turns each text into a vector and a logistic regression is trained on top. The encoder is never trained. The heavy library is imported only when first used, texts are cached in memory so repeated runs are fast, and an encoder can be injected so tests run without downloading a model. | `EmbeddingTransformer`, `make_minilm_lr()` |
 | `evaluation.py` | Metrics, bootstrap confidence interval for F1, within-dataset and cross-dataset experiments. Removes from the test set any text that also occurs in the training set. | `compute_metrics()`, `run_within()`, `run_cross()` |
 | `shortcuts.py` | Shortcut checks: length by class and a length-only AUC, the words most predictive of each class (rare words excluded), near-duplicates within a dataset, and test rows that have a near-copy in the training set (TF-IDF cosine similarity). | `run_shortcut_checks()`, `near_duplicate_leakage()`, `length_only_auc()`, `top_predictive_words()` |
 | `controls.py` | Controlled experiments: removes one shortcut at a time (length mismatch, web/markup tokens, the words most predictive of the label) plus a size-matched random control and re-runs the same model. The drop in F1 is the evidence a score was a shortcut. | `run_controls()`, `length_matched()`, `mask_tokens()` |
-| `transfer.py` | Cross-dataset transfer: trains on one dataset and tests on a differently built one (after removing texts that appear in both), with full and length-matched training, a within-target reference, the reverse direction, majority and keyword baselines and a length-only check, over several seeds. Scores only, no text. | `run_transfer()`, `remove_overlap()` |
+| `transfer.py` | Cross-dataset transfer (TF-IDF or the MiniLM model, chosen by name): trains on one dataset and tests on a differently built one (after removing texts that appear in both), with full and length-matched training, a within-target reference, the reverse direction, majority and keyword baselines and a length-only check, over several seeds. Scores only, no text. | `run_transfer()`, `remove_overlap()` |
 | `probe.py` | Platform probe: trains on the dataset, then scores a sample of ordinary tweets from another corpus (TweetEval, fetched as parquet through Hugging Face's dataset server, so no loading script is needed) and reports only the share called "depression", overall and by the corpus's own label (for example anger, joy, optimism, sadness), for the full and the length-matched training sets. Includes a light cleaner that mimics the dataset's lower-case, no-URL, no-punctuation style. | `probe_model()`, `load_tweets_hf()`, `load_tweets_csv()`, `clean_like_dataset()` |
+| `review.py` | Helpers for the qualitative check: picks a reproducible random sample of negative-labelled posts that the transferred model calls positive, counts the category letters in a filled tally sheet, and computes percent agreement and Cohen's kappa between two raters' sheets. Outputs are counts only. | `select_false_positives()`, `summarise_tally()`, `agreement()`, `CATEGORIES` |
 | `pipeline.py` | Small helpers that connect config, loading and cleaning. Also builds the artificial demo datasets. | `load_all()`, `clean_all()`, `synthetic_datasets()` |
 | `synthetic.py` | Generates artificial, invented sentences with injected duplicates and one conflicting pair, to test the code without network or sensitive data. **Never use for results.** | `make_synthetic()` |
 
@@ -76,7 +98,11 @@ configs/datasets.yaml          what to load, how labels map, provenance notes
 | `inspect_dataset.py` | Prints a Hugging Face dataset's splits, columns and label values so you can fill the config correctly. Prints short samples of real posts, so do not copy them into papers or slides. |
 | `run_audit.py` | Step 1. Writes `outputs/audit.md` and `audit.json`. |
 | `run_probe.py` | Step 5. Runs the platform probe and writes `probe.md` and `probe.csv` (rates only, no tweet text). Options: `--hf-config emotion` or `sentiment`, `--n-tweets`, `--tweets-csv` (a local .csv or .parquet file), `--group-column`, `--group-names`. |
-| `run_transfer.py` | Step 6. Runs the cross-dataset transfer and writes `transfer.md`, `transfer.csv` and `transfer_runs.csv`. Options: `--source`, `--target`, `--n-seeds`, `--target-exclude-values mild` (drop a label from the target), `--synthetic`. |
+| `run_transfer.py` | Step 6. Runs the cross-dataset transfer and writes `transfer.md`, `transfer.csv` and `transfer_runs.csv`. Options: `--source`, `--target` (always pass both once three datasets are enabled), `--n-seeds`, `--model tfidf_lr|minilm_lr`, `--clean-target-like-source` (preprocessing-robustness check), `--target-exclude-values` (drop a label from the target, e.g. `ambiguous`), `--synthetic`. |
+| `pick_review_sample.py` | Qualitative check, step 1. Trains the model on the source, finds negative-labelled target posts predicted positive, draws `--n` at random (`--seed`), and writes a post-text file for the author to read plus a blank tally sheet. The text file stays on the author's laptop and is git-ignored. Prints counts only. |
+| `summarise_review.py` | Qualitative check, step 2. Counts the category letters in a filled tally sheet. Counts only. |
+| `compare_raters.py` | Qualitative check, step 3. Prints exact agreement, Cohen's kappa and the item numbers where two raters differ. Numbers only. |
+| `__init__.py` | Empty; lets the scripts be imported by tests if needed. |
 | `run_controls.py` | Step 4. Runs the controlled experiments and writes `controls.md` and `controls.csv`. |
 | `run_shortcuts.py` | Step 3. Runs the shortcut checks and writes `shortcuts.md` and `shortcuts.json` (numbers and common words only). |
 | `run_baselines.py` | Step 2. Cleans the data and writes `cleaning_stats.json`, `results_within.csv`, `results_cross.csv`. |
@@ -92,7 +118,7 @@ configs/datasets.yaml          what to load, how labels map, provenance notes
 | `LICENSE` | MIT licence for the code (not for any dataset). |
 | `CITATION.cff` | Machine-readable citation for the repository. |
 
-### Tests `tests/` (45 tests)
+### Tests `tests/` (60 tests)
 
 | File | What it checks |
 |---|---|
@@ -102,6 +128,9 @@ configs/datasets.yaml          what to load, how labels map, provenance notes
 | `test_probe.py` | The probe: the cleaner, rates that follow learned content, that outputs hold no text, the CSV and parquet loaders, and the Hugging Face loader against a fake dataset server (including the unknown-config and network-failure messages). |
 | `test_controls.py` | The controls: whole-word masking, length matching removes a planted length shortcut, the size-matched random control has the same size, removing a planted token collapses the score, top-word removal applies to train and test, an emptied vocabulary does not crash, and the multi-seed summary has the right shape with a zero paired change for the original condition. |
 | `test_shortcuts.py` | The shortcut checks: detects a length shortcut, finds class words, finds a reworded copy across a split, ignores a text's similarity to itself, and a regression test that the train-to-test and within-dataset checks agree. |
+| `test_redsm5.py` | The ReDSM5 label rule on small artificial annotation files: every case (positive, negative, SPECIAL_CASE only, no rows) gets the right label; missing columns, unknown or duplicate post ids and bad status values raise clear errors; the primary rule maps `ambiguous` to negative and the sensitivity rule drops those posts. |
+| `test_embeddings.py` | The embedding model with a toy injected encoder (no model download): each text is encoded only once thanks to the cache, the pipeline learns a separable toy task from vectors, and the transfer experiment runs end to end with the embedding model. |
+| `test_review.py` | The qualitative-check helpers: the sample contains only negative-labelled posts predicted positive, is capped at the requested size and is reproducible, and an empty result is handled; tally counts ignore blanks and letter case and reject unknown letters; agreement and kappa are correct for perfect and partial agreement, and blank items are ignored. |
 | `test_models_and_evaluation.py` | Keyword baseline, metrics (including the single-class case), that the TF-IDF model beats the majority floor on artificial data, that vocabulary shift lowers cross-dataset performance, that overlapping texts are removed from cross-dataset tests. |
 
 ---
@@ -110,7 +139,7 @@ configs/datasets.yaml          what to load, how labels map, provenance notes
 
 ```bash
 pip install -r requirements.txt
-pytest -q                                        # 45 tests should pass
+pytest -q                                        # 60 tests should pass
 python scripts/run_audit.py --synthetic --out outputs_demo      # code check, no network
 python scripts/run_baselines.py --synthetic --out outputs_demo
 
@@ -125,6 +154,11 @@ python scripts/run_controls.py
 python scripts/run_controls.py --n-seeds 5     # repeat over 5 seeds: mean and sd per condition
 python scripts/run_probe.py --n-tweets 5000   # platform probe on ordinary tweets
 python scripts/run_transfer.py --n-seeds 5    # cross-dataset transfer (needs two enabled datasets)
+
+# ReDSM5 (gated: files stay on your own machine, in data/redsm5/)
+python scripts/run_transfer.py --source reddit_cleaned_hugginglearners --target redsm5 --n-seeds 5
+python scripts/run_transfer.py --source reddit_cleaned_hugginglearners --target redsm5 --model minilm_lr
+python scripts/pick_review_sample.py --source reddit_cleaned_hugginglearners --target redsm5 --model minilm_lr --n 60 --seed 1 --out review60
 ```
 
 **Reading the demo output.** On artificial data the TF-IDF model scores F1 = 1.0 within a dataset because the invented task is trivially easy, and it drops sharply across datasets because the vocabularies differ. Those numbers only show that the code behaves correctly. They say nothing about depression.
@@ -133,14 +167,16 @@ python scripts/run_transfer.py --n-seeds 5    # cross-dataset transfer (needs tw
 
 ## What was and was not verified
 
-- **Verified:** all 45 unit tests pass; both demo scripts run end to end on artificial data; loading, auditing, shortcut checks, controls, the platform probe and the cross-dataset transfer have been run on real Hugging Face datasets on the authors' machine.
-- **Not verified:** the entries in `configs/datasets.yaml` marked `UNVERIFIED` (including `redsm5`, which is gated and needs a signed agreement) have not been run. Licences of the re-uploaded datasets are recorded as unknown, because the original sources' terms have not been confirmed.
+- **Verified:** all 60 unit tests pass; both demo scripts run end to end on artificial data; loading, auditing, shortcut checks, controls, the platform probe and the cross-dataset transfer have been run on real Hugging Face datasets on the authors' machine.
+- **ReDSM5** (gated, signed agreement) has been run on the author's machine: transfer with TF-IDF and MiniLM, a preprocessing-robustness check, and a qualitative check of the model's mistakes.
+- **Not verified:** the entries in `configs/datasets.yaml` marked `UNVERIFIED` have not been run. Licences of the re-uploaded datasets are recorded as unknown, because the original sources' terms have not been confirmed.
 
 ## Limitations to state in any paper
 
 - Labels are proxies, not diagnoses.
 - Without user ids the split is effectively random after de-duplication; reworded near-duplicates can remain.
-- TF-IDF + logistic regression is a baseline, not a state-of-the-art model.
+- TF-IDF + logistic regression and a frozen MiniLM + logistic regression are baselines, not state-of-the-art models; fine-tuned transformers and prompted language models are not yet tested.
+- The qualitative check uses a small sample and author-defined categories; it illustrates the errors and does not measure an error rate.
 - Public datasets are English, mostly Western social media, and say nothing about Indian students.
 
 ## Data and licences
