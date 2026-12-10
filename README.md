@@ -55,7 +55,7 @@ config.py -> loading.py ------------------------------+
               scripts/*.py run each stage and write numbers only: outputs*/ (git-ignored)
 ```
 
-**Three layers.** (1) *Data layer:* `config.py`, `loading.py`, `redsm5.py`, `schema.py`, `cleaning.py`, `splits.py` turn any source into one clean, leak-safe table. (2) *Method layer:* `baselines.py`, `embeddings.py`, `evaluation.py`, `shortcuts.py`, `controls.py`, `probe.py`, `transfer.py`, `review.py` hold the experiments as plain functions that take and return tables. (3) *Command layer:* `scripts/` are thin command-line wrappers that call the functions and write reports, so every experiment can be re-run with one command and unit-tested without a command line.
+**Three layers.** (1) *Data layer:* `config.py`, `loading.py`, `redsm5.py`, `schema.py`, `cleaning.py`, `splits.py` turn any source into one clean, leak-safe table. (2) *Method layer:* `baselines.py`, `embeddings.py`, `evaluation.py`, `shortcuts.py`, `controls.py`, `probe.py`, `transfer.py`, `review.py`, `symptoms.py` hold the experiments as plain functions that take and return tables. (3) *Command layer:* `scripts/` are thin command-line wrappers that call the functions and write reports, so every experiment can be re-run with one command and unit-tested without a command line.
 
 **Design principles**
 1. *One standard table.* Whatever the source, every dataset becomes the same five columns, so the rest of the code is dataset-independent.
@@ -88,6 +88,7 @@ config.py -> loading.py ------------------------------+
 | `transfer.py` | Cross-dataset transfer (TF-IDF or the MiniLM model, chosen by name): trains on one dataset and tests on a differently built one (after removing texts that appear in both), with full and length-matched training, a within-target reference, the reverse direction, majority and keyword baselines and a length-only check, over several seeds. Scores only, no text. | `run_transfer()`, `remove_overlap()` |
 | `probe.py` | Platform probe: trains on the dataset, then scores a sample of ordinary tweets from another corpus (TweetEval, fetched as parquet through Hugging Face's dataset server, so no loading script is needed) and reports only the share called "depression", overall and by the corpus's own label (for example anger, joy, optimism, sadness), for the full and the length-matched training sets. Includes a light cleaner that mimics the dataset's lower-case, no-URL, no-punctuation style. | `probe_model()`, `load_tweets_hf()`, `load_tweets_csv()`, `clean_like_dataset()` |
 | `review.py` | Helpers for the qualitative check: picks a reproducible random sample of negative-labelled posts that the transferred model calls positive, counts the category letters in a filled tally sheet, and computes percent agreement and Cohen's kappa between two raters' sheets. Outputs are counts only. | `select_false_positives()`, `summarise_tally()`, `agreement()`, `CATEGORIES` |
+| `symptoms.py` | Per-symptom view of a transfer result on ReDSM5. `symptom_flags()` turns the annotations file into one True/False column per DSM-5 symptom (SPECIAL_CASE gets none); `symptom_table()` gives, for each symptom, the number of posts, the AUC of those posts against the negative posts with a bootstrap 95% interval, and the share the model calls positive. Outputs are counts and scores only. | `symptom_flags()`, `symptom_table()` |
 | `pipeline.py` | Small helpers that connect config, loading and cleaning. Also builds the artificial demo datasets. | `load_all()`, `clean_all()`, `synthetic_datasets()` |
 | `synthetic.py` | Generates artificial, invented sentences with injected duplicates and one conflicting pair, to test the code without network or sensitive data. **Never use for results.** | `make_synthetic()` |
 
@@ -102,6 +103,7 @@ config.py -> loading.py ------------------------------+
 | `pick_review_sample.py` | Qualitative check, step 1. Trains the model on the source, finds negative-labelled target posts predicted positive, draws `--n` at random (`--seed`), and writes a post-text file for the author to read plus a blank tally sheet. The text file stays on the author's laptop and is git-ignored. Prints counts only. |
 | `summarise_review.py` | Qualitative check, step 2. Counts the category letters in a filled tally sheet. Counts only. |
 | `compare_raters.py` | Qualitative check, step 3. Prints exact agreement, Cohen's kappa and the item numbers where two raters differ. Numbers only. |
+| `run_symptom_transfer.py` | Per-symptom transfer. Trains on the source corpus, scores every ReDSM5 post (same cleaning and overlap removal as `run_transfer.py`) and writes `symptoms.md` and `symptoms.csv`. Options: `--model tfidf_lr` or `minilm_lr`, `--exclude-ambiguous`, `--min-n`. Counts and scores only. |
 | `__init__.py` | Empty; lets the scripts be imported by tests if needed. |
 | `run_controls.py` | Step 4. Runs the controlled experiments and writes `controls.md` and `controls.csv`. |
 | `run_shortcuts.py` | Step 3. Runs the shortcut checks and writes `shortcuts.md` and `shortcuts.json` (numbers and common words only). |
@@ -118,7 +120,7 @@ config.py -> loading.py ------------------------------+
 | `LICENSE` | MIT licence for the code (not for any dataset). |
 | `CITATION.cff` | Machine-readable citation for the repository. |
 
-### Tests `tests/` (60 tests)
+### Tests `tests/` (65 tests)
 
 | File | What it checks |
 |---|---|
@@ -131,6 +133,7 @@ config.py -> loading.py ------------------------------+
 | `test_redsm5.py` | The ReDSM5 label rule on small artificial annotation files: every case (positive, negative, SPECIAL_CASE only, no rows) gets the right label; missing columns, unknown or duplicate post ids and bad status values raise clear errors; the primary rule maps `ambiguous` to negative and the sensitivity rule drops those posts. |
 | `test_embeddings.py` | The embedding model with a toy injected encoder (no model download): each text is encoded only once thanks to the cache, the pipeline learns a separable toy task from vectors, and the transfer experiment runs end to end with the embedding model. |
 | `test_review.py` | The qualitative-check helpers: the sample contains only negative-labelled posts predicted positive, is capped at the requested size and is reproducible, and an empty result is handled; tally counts ignore blanks and letter case and reject unknown letters; agreement and kappa are correct for perfect and partial agreement, and blank items are ignored. |
+| `test_symptoms.py` | The per-symptom table, on invented data: symptom flags ignore SPECIAL_CASE and reject bad status values; a perfectly detected symptom scores AUC 1.0 and a missed one 0.5; a rare symptom gets no AUC; mismatched lengths are rejected. |
 | `test_models_and_evaluation.py` | Keyword baseline, metrics (including the single-class case), that the TF-IDF model beats the majority floor on artificial data, that vocabulary shift lowers cross-dataset performance, that overlapping texts are removed from cross-dataset tests. |
 
 ---
@@ -139,7 +142,7 @@ config.py -> loading.py ------------------------------+
 
 ```bash
 pip install -r requirements.txt
-pytest -q                                        # 60 tests should pass
+pytest -q                                        # 65 tests should pass
 python scripts/run_audit.py --synthetic --out outputs_demo      # code check, no network
 python scripts/run_baselines.py --synthetic --out outputs_demo
 
@@ -154,6 +157,7 @@ python scripts/run_controls.py
 python scripts/run_controls.py --n-seeds 5     # repeat over 5 seeds: mean and sd per condition
 python scripts/run_probe.py --n-tweets 5000   # platform probe on ordinary tweets
 python scripts/run_transfer.py --n-seeds 5    # cross-dataset transfer (needs two enabled datasets)
+python scripts/run_symptom_transfer.py --source reddit_cleaned_hugginglearners --model minilm_lr --out outputs_symptoms_minilm   # per-symptom view on ReDSM5 (local only)
 
 # ReDSM5 (gated: files stay on your own machine, in data/redsm5/)
 python scripts/run_transfer.py --source reddit_cleaned_hugginglearners --target redsm5 --n-seeds 5
