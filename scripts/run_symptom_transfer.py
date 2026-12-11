@@ -88,16 +88,22 @@ def main() -> None:
             sys.exit(f"No seed_<k> folders found in {args.checkpoint_dir}")
         from depdetect.finetune import FineTunedClassifier  # noqa: E402
     tables = []
+    neg_rates = []
     for seed in seeds:
         if args.checkpoint_dir:
             model = FineTunedClassifier.load(os.path.join(args.checkpoint_dir, f"seed_{seed}"))
         else:
             model = get_model(args.model, seed)
             model.fit(source[TEXT].tolist(), source[LABEL].values)
+        print(f'[seed {seed}] model ready, scoring {len(target)} posts (twice: decisions and scores)...', flush=True)
         X = target[TEXT].tolist()
         pred = np.asarray(model.predict(X))
         scores = positive_scores(model, X)
+        neg_rates.append(float(pred[target[LABEL].values == 0].mean()))
         tables.append(symptom_table(scores, pred, target[LABEL].values, flags, min_n=args.min_n, seed=seed))
+        print(f'[seed {seed}] done', flush=True)
+        del model
+        import gc; gc.collect()
     keys = ["symptom", "n_present", "n_negative"]
     stacked = pd.concat(tables)
     summary = stacked.groupby(keys, sort=False).mean(numeric_only=True).round(3).reset_index()
@@ -111,7 +117,9 @@ def main() -> None:
         "auc_vs_negatives: posts with the symptom against negative posts (0.5 = no ranking signal). "
         "detected_rate: share of those posts the model calls positive at its default threshold. "
         "A symptom with a small n_present has a wide interval.", "",
-        summary.to_markdown(index=False), ""])
+        summary.to_markdown(index=False), "",
+        f"Share of the {int((target[LABEL].values == 0).sum())} negative posts that the model calls positive "
+        f"(false-positive rate; mean over {len(seeds)} seeds): {np.mean(neg_rates):.3f}", ""])
     with open(os.path.join(args.out, "symptoms.md"), "w", encoding="utf-8") as f:
         f.write(md)
     print(md)
