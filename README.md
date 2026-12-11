@@ -10,6 +10,7 @@
 - On a widely shared Reddit depression set, TF-IDF + logistic regression scores F1 0.96, but length alone separates the classes (AUC 0.89) and matching length plus removing the 100 most predictive words lowers F1 to about 0.89.
 - Trained on that set and tested on a differently built human-annotated corpus, the model flags about 94% of posts as depression when the true rate is 27%, with balanced accuracy near 0.53. Some ranking signal remains (ROC AUC about 0.70).
 - Tested on ReDSM5 (posts annotated for DSM-5 symptoms by a licensed psychologist), the TF-IDF model transfers at close to chance (balanced accuracy 0.53, ROC AUC 0.58). A frozen MiniLM embedding model ranks the posts better (ROC AUC 0.68, close to its within-corpus ceiling of 0.73) but its decisions stay weak (balanced accuracy 0.56).
+- A fine-tuned DistilRoBERTa (trained on the same Reddit set, 5 seeds) reaches F1 0.98 on its own held-out data but, on the human-annotated corpus, flags 99.3% of posts (true rate 27.3%) with balanced accuracy 0.51 and ROC AUC 0.73. Training on length-matched posts lowers over-flagging to 87.9% and lifts balanced accuracy to 0.57, so length explains some but not most of it. On ReDSM5 it ranks posts above TF-IDF for every symptom but not above the frozen MiniLM model for 7 of 9 symptoms (ROC AUC 0.63 for any symptom).
 
 **Research idea behind it.** Many published depression-detection results look strong because of data problems and weak evaluation, not because the models are good. This pipeline makes those problems measurable, so a paper can report: (1) how clean each dataset is, (2) how a simple baseline performs under a leakage-safe split, and (3) how much performance drops when the model is tested on a different dataset.
 
@@ -182,14 +183,14 @@ python scripts/pick_review_sample.py --source reddit_cleaned_hugginglearners --t
 ## What was and was not verified
 
 - **Verified:** all unit tests pass (72 at the time of writing; the 7 fine-tuning tests need torch); both demo scripts run end to end on artificial data; loading, auditing, shortcut checks, controls, the platform probe and the cross-dataset transfer have been run on real Hugging Face datasets on the authors' machine.
-- **ReDSM5** (gated, signed agreement) has been run on the author's machine: transfer with TF-IDF and MiniLM, a preprocessing-robustness check, and a qualitative check of the model's mistakes.
+- **ReDSM5** (gated, signed agreement) has been run on the author's machine: transfer with TF-IDF and MiniLM, per-symptom scoring of the fine-tuned model (trained in Colab on public data only; ReDSM5 was scored locally from saved weights), a preprocessing-robustness check, and a qualitative check of the model's mistakes.
 - **Not verified:** the entries in `configs/datasets.yaml` marked `UNVERIFIED` have not been run. Licences of the re-uploaded datasets are recorded as unknown, because the original sources' terms have not been confirmed.
 
 ## Limitations to state in any paper
 
 - Labels are proxies, not diagnoses.
 - Without user ids the split is effectively random after de-duplication; reworded near-duplicates can remain.
-- TF-IDF + logistic regression and a frozen MiniLM + logistic regression are baselines, not state-of-the-art models; a fine-tuned transformer is added (`finetune.py`) but its results are not yet reported here, and prompted language models are not yet tested.
+- TF-IDF + logistic regression and a frozen MiniLM + logistic regression are baselines, not state-of-the-art models; one fine-tuned transformer (`finetune.py`, DistilRoBERTa, one setting, no tuning, trained on 80% of the source corpus) is reported; other models and prompted language models are not yet tested.
 - The qualitative check uses a small sample and author-defined categories; it illustrates the errors and does not measure an error rate.
 - Public datasets are English, mostly Western social media, and say nothing about Indian students.
 
